@@ -1,0 +1,76 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+  <meta charset="utf-8">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'self'; img-src 'self' data:; style-src 'self'">
+  <title>Ordenar escritorio</title>
+  <link rel="stylesheet" href="organizer.css">
+</head>
+<body>
+  <div class="aurora" aria-hidden="true"><i></i><i></i><i></i></div>
+
+  <header class="titlebar">
+    <span class="logo" aria-hidden="true"><i></i><i></i><i></i><i></i></span>
+    <span class="brand">Escritorio en grupos</span>
+  </header>
+
+  <section class="hero">
+    <div>
+      <h1>Pon orden en tu <em>escritorio</em></h1>
+      <p>Selecciona elementos y llévalos a un grupo, o deja que los sugiera la app. Nada se borra: todo se puede deshacer desde la bandeja.</p>
+    </div>
+    <div class="tools">
+      <label class="search">
+        <svg viewBox="0 0 16 16" aria-hidden="true"><circle cx="7" cy="7" r="4.5"/><path d="m10.5 10.5 3 3"/></svg>
+        <input id="filter" type="search" placeholder="Buscar en el escritorio" autocomplete="off">
+      </label>
+      <button id="suggest" class="magic"><span class="spark" aria-hidden="true">✦</span> Sugerir grupos</button>
+      <button id="selAll" class="ghost">Seleccionar todo</button>
+      <button id="clear" class="ghost">Quitar asignaciones</button>
+    </div>
+  </section>
+
+  <main class="board">
+    <section class="pool">
+      <div class="section-head">
+        <h2>En el escritorio</h2>
+        <span id="poolCount" class="pill"></span>
+        <span id="hint" class="hint"></span>
+      </div>
+      <div id="tiles" class="tiles"></div>
+    </section>
+
+    <aside class="side">
+      <div class="section-head"><h2>Grupos</h2></div>
+      <div id="buckets" class="buckets"></div>
+      <form id="newForm" class="bucket new">
+        <span class="plus" aria-hidden="true">+</span>
+        <input id="newName" placeholder="Nuevo grupo" autocomplete="off">
+      </form>
+    </aside>
+  </main>
+
+  <footer class="dock">
+    <div id="status" class="status"></div>
+    <button id="apply" class="primary" disabled>
+      <span>Ordenar ahora</span>
+      <svg viewBox="0 0 16 16" aria-hidden="true"><path d="M3 8h9M8.5 4.5 12 8l-3.5 3.5"/></svg>
+    </button>
+  </footer>
+
+  <div id="modal" class="modal" hidden>
+    <div class="sheet">
+      <h3 id="modalTitle"></h3>
+      <p id="modalText"></p>
+      <div class="modal-actions">
+        <button id="modalCancel" class="ghost">Cancelar</button>
+        <button id="modalOk" class="primary"><span>Mover</span></button>
+      </div>
+    </div>
+  </div>
+
+  <div id="toast" class="toast" hidden></div>
+
+  <script src="organizer.js"></script>
+</body>
+</html>

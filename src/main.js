@@ -1,0 +1,416 @@
+const { app, BrowserWindow, ipcMain, screen, shell, Tray, Menu, nativeImage, dialog, globalShortcut } = require('electron');
+const path = require('path');
+const fs = require('fs');
+const { Store, samePath, isInside, colorFor, PALETTE } = require('./store');
+const native = require('./native');
+const { iconFor } = require('./icons');
+const { createAutoSort } = require('./autosort');
+
+// Modo prueba: ESCRITORIO_DIR apunta a una carpeta falsa en lugar del escritorio real.
+const TEST_DIR = process.env.ESCRITORIO_DIR ? path.resolve(process.env.ESCRITORIO_DIR) : null;
+if (TEST_DIR) app.setPath('userData', path.join(path.dirname(TEST_DIR), 'escritorio-userdata'));
+
+if (!app.requestSingleInstanceLock()) app.quit();
+
+let store, overlay, organizer, tray, auto;
+const iconCache = new Map();
+let watchers = [];
+let changeTimer = null;
+
+const preload = path.join(__dirname, 'preload.js');
+
+function desktopSources() {
+  const list = [{ dir: store.desktop, source: 'user' }];
+  if (!TEST_DIR && process.env.PUBLIC) list.push({ dir: path.join(process.env.PUBLIC, 'Desktop'), source: 'public' });
+  return list;
+}
+
+// ---------- notificaciones de cambios ----------
+function notifyChanged() {
+  clearTimeout(changeTimer);
+  changeTimer = setTimeout(() => {
+    for (const w of [overlay, organizer]) if (w && !w.isDestroyed()) w.webContents.send('changed');
+  }, 150);
+}
+
+function setupWatchers() {
+  for (const w of watchers) w.close();
+  watchers = [];
+  const dirs = [...desktopSources().map((s) => s.dir), ...store.cfg.groups.map((g) => store.groupDir(g))];
+  for (const d of dirs) {
+    const isDesktop = samePath(d, store.desktop);
+    const onChange = () => { notifyChanged(); if (isDesktop && auto) auto.schedule(); };
+    try { watchers.push(fs.watch(d, onChange)); } catch { /* carpeta inexistente */ }
+  }
+}
+
+function changed() {
+  setupWatchers();
+  notifyChanged();
+  buildTrayMenu();
+}
+
+// ---------- ventanas ----------
+function createOverlay() {
+  const wa = screen.getPrimaryDisplay().workArea;
+  overlay = new BrowserWindow({
+    ...wa,
+    frame: false, transparent: true, backgroundColor: '#00000000', hasShadow: false,
+    resizable: false, movable: false, minimizable: false, maximizable: false, fullscreenable: false,
+    skipTaskbar: true, type: 'toolbar', show: false,
+    webPreferences: { preload },
+  });
+  overlay.setIgnoreMouseEvents(true, { forward: true });
+  overlay.loadFile(path.join(__dirname, 'overlay.html'));
+  overlay.once('ready-to-show', () => { if (store.cfg.visible) overlay.showInactive(); });
+  const fit = () => overlay.setBounds(screen.getPrimaryDisplay().workArea);
+  screen.on('display-metrics-changed', fit);
+  screen.on('display-added', fit);
+  screen.on('display-removed', fit);
+}
+
+function openOrganizer() {
+  if (organizer && !organizer.isDestroyed()) { organizer.show(); organizer.focus(); return; }
+  organizer = new BrowserWindow({
+    width: 1180, height: 780, minWidth: 900, minHeight: 560,
+    title: 'Ordenar escritorio', autoHideMenuBar: true,
+    // Acrílico de Windows 11; si no está disponible, el fondo del propio HTML ya es oscuro.
+    backgroundMaterial: 'acrylic', backgroundColor: '#00000000',
+    titleBarStyle: 'hidden', titleBarOverlay: { color: '#00000000', symbolColor: '#e8e8ea', height: 44 },
+    webPreferences: { preload },
+  });
+  organizer.loadFile(path.join(__dirname, 'organizer.html'));
+}
+
+// Vigila si el usuario va al escritorio y, si la capa quedó tapada u oculta, la vuelve a mostrar.
+let wasDesktop = false;
+function startDesktopWatch() {
+  setInterval(() => {
+    if (!overlay || overlay.isDestroyed() || !store.cfg.visible) return;
+    if (!overlay.isVisible() || overlay.isMinimized()) overlay.showInactive();
+    const isDesk = native.foregroundIsDesktop();
+    if (isDesk && !wasDesktop) native.raise(overlay);
+    wasDesktop = isDesk;
+  }, 400);
+}
+
+// ---------- posiciones de grupos nuevos ----------
+function nextSlot() {
+  const h = screen.getPrimaryDisplay().workArea.height;
+  const rows = Math.max(1, Math.floor((h - 32) / 80));
+  const taken = store.cfg.groups.map((g) => `${g.x},${g.y}`);
+  for (let i = 0; ; i++) {
+    const x = 16 + Math.floor(i / rows) * 200;
+    const y = 16 + (i % rows) * 80;
+    if (!taken.includes(`${x},${y}`)) return { x, y };
+  }
+}
+
+// ---------- sugerencias de orden ----------
+const DOCS = ['.pdf', '.doc', '.docx', '.odt', '.rtf', '.txt', '.md', '.xls', '.xlsx', '.ods', '.csv', '.ppt', '.pptx', '.odp'];
+const IMAGES = ['.png', '.jpg', '.jpeg', '.gif', '.webp', '.bmp', '.svg', '.heic'];
+const ARCHIVES = ['.zip', '.rar', '.7z', '.tar', '.gz'];
+const GAMES = /steam|riot|valorant|league of legends|epic games|battle\.net|roblox|curseforge|minecraft|civilization|nikke|blitz|stacklands|shapez|plants vs|we were here|cornerwitch|ubisoft|gog galaxy|xbox|\bgames?\b/i;
+
+function suggest(it) {
+  if (it.isDir) return 'Carpetas';
+  const ext = path.extname(it.name).toLowerCase();
+  if (DOCS.includes(ext)) return 'Documentos';
+  if (IMAGES.includes(ext)) return 'Imágenes';
+  if (ARCHIVES.includes(ext)) return 'Comprimidos';
+  if (['.lnk', '.url', '.exe'].includes(ext)) {
+    let target = '';
+    try {
+      if (ext === '.lnk') target = shell.readShortcutLink(it.path).target || '';
+      if (ext === '.url') target = fs.readFileSync(it.path, 'utf8');
+    } catch { /* acceso roto */ }
+    return GAMES.test(`${it.name} ${target}`) ? 'Juegos' : 'Aplicaciones';
+  }
+  return 'Otros';
+}
+
+function desktopItems() {
+  const appPath = app.getAppPath();
+  const items = [];
+  for (const s of desktopSources()) {
+    for (const it of store.listDir(s.dir)) {
+      // Nunca mover la carpeta que contiene esta app (se rompería al ejecutarse).
+      const locked = samePath(it.path, appPath) || isInside(appPath, it.path);
+      items.push({ ...it, source: s.source, locked, suggest: suggest(it) });
+    }
+  }
+  return items.sort((a, b) => a.label.localeCompare(b.label, 'es', { sensitivity: 'base' }));
+}
+
+function applyPlan(plan) {
+  const allowed = new Map(desktopItems().filter((i) => !i.locked).map((i) => [i.path.toLowerCase(), i]));
+  let moved = 0;
+  const errors = [];
+  for (const { path: p, group } of plan) {
+    const it = allowed.get(String(p).toLowerCase());
+    if (!it || !group) continue;
+    try {
+      const g = store.groupByName(group) || store.createGroup(group, nextSlot());
+      store.moveIntoGroup(it.path, g.id);
+      moved++;
+    } catch (e) {
+      const perm = e.code === 'EPERM' || e.code === 'EACCES';
+      errors.push(`${it.name}: ${perm ? 'sin permiso (¿escritorio público? ejecuta como administrador)' : e.message}`);
+    }
+  }
+  changed();
+  return { moved, errors };
+}
+
+// ---------- IPC ----------
+function registerIpc() {
+  ipcMain.handle('state', () => ({
+    locked: !!store.cfg.locked,
+    groups: store.cfg.groups.map((g) => ({ ...g, color: g.color || colorFor(g.name), dir: store.groupDir(g), items: store.listItems(g) })),
+  }));
+
+  ipcMain.handle('icon', async (_e, p) => {
+    if (iconCache.has(p)) return iconCache.get(p);
+    const url = await iconFor(p);
+    if (url) iconCache.set(p, url);
+    return url;
+  });
+
+  ipcMain.handle('open', (_e, p) => shell.openPath(p));
+  ipcMain.on('set-ignore', (_e, v) => overlay && overlay.setIgnoreMouseEvents(!!v, { forward: true }));
+
+  ipcMain.handle('update-group', (_e, id, patch) => {
+    if (store.cfg.locked) for (const k of ['x', 'y', 'name']) delete patch[k];
+    store.updateGroup(id, patch);
+    if ('name' in patch || 'style' in patch || 'perPage' in patch || 'color' in patch) changed();
+  });
+
+  ipcMain.handle('move-item', (_e, p, id) => {
+    if (store.cfg.locked || !store.isInGroup(p)) return;
+    try { store.moveIntoGroup(p, id); } catch (e) { dialog.showErrorBox('No se pudo mover', e.message); }
+    changed();
+  });
+
+  ipcMain.handle('drop-files', (_e, paths, id) => {
+    if (store.cfg.locked) return;
+    const errors = [];
+    for (const p of paths) {
+      try { store.moveIntoGroup(p, id); } catch (e) { errors.push(`${path.basename(p)}: ${e.message}`); }
+    }
+    if (errors.length) dialog.showErrorBox('Algunos elementos no se movieron', errors.join('\n'));
+    changed();
+  });
+
+  ipcMain.on('group-menu', (_e, id) => groupMenu(id));
+  ipcMain.on('item-menu', (_e, p, id) => itemMenu(p, id));
+
+  ipcMain.handle('desktop-items', () => ({
+    items: desktopItems(),
+    groups: store.cfg.groups.map((g) => ({ name: g.name, color: g.color || colorFor(g.name), count: store.listItems(g).length })),
+  }));
+  ipcMain.handle('apply-plan', (_e, plan) => applyPlan(plan));
+}
+
+// ---------- menús ----------
+function newGroup() {
+  const g = store.createGroup('Nuevo grupo', nextSlot());
+  changed();
+  overlay.show();
+  overlay.focus();
+  setTimeout(() => overlay.webContents.send('rename', g.id), 300);
+}
+
+async function deleteGroupAsk(id) {
+  const g = store.group(id);
+  const n = store.listItems(g).length;
+  const { response } = await dialog.showMessageBox({
+    type: 'question', buttons: ['Eliminar grupo', 'Cancelar'], defaultId: 1, cancelId: 1,
+    message: `¿Eliminar el grupo "${g.name}"?`,
+    detail: n ? `Sus ${n} elementos vuelven al escritorio. No se borra ningún archivo.` : 'El grupo está vacío.',
+  });
+  if (response !== 0) return;
+  const { errors } = store.deleteGroup(id);
+  auto.snapshot(); // lo devuelto al escritorio no es «nuevo»
+  if (errors.length) dialog.showErrorBox('Algunos elementos no se pudieron devolver', errors.join('\n'));
+  changed();
+}
+
+const COLOR_NAMES = ['Coral', 'Ámbar', 'Lima', 'Turquesa', 'Cielo', 'Índigo', 'Violeta', 'Rosa'];
+
+function groupMenu(id) {
+  const g = store.group(id);
+  if (!g) return;
+  const set = (patch) => { store.updateGroup(id, patch); changed(); };
+  Menu.buildFromTemplate([
+    lockItem(),
+    { type: 'separator' },
+    { label: 'Renombrar', enabled: !store.cfg.locked, click: () => overlay.webContents.send('rename', id) },
+    { label: 'Compacto (se despliega al hacer clic)', type: 'radio', checked: g.style === 'compact', click: () => set({ style: 'compact' }) },
+    { label: 'Carrusel (fila con flechas)', type: 'radio', checked: g.style === 'carousel', click: () => set({ style: 'carousel' }) },
+    {
+      label: 'Iconos por fila del carrusel', enabled: g.style === 'carousel',
+      submenu: [3, 4, 5, 6, 8].map((n) => ({ label: String(n), type: 'radio', checked: g.perPage === n, click: () => set({ perPage: n }) })),
+    },
+    {
+      label: 'Color',
+      submenu: PALETTE.map((hex, i) => ({
+        label: COLOR_NAMES[i], type: 'radio', checked: (g.color || colorFor(g.name)) === hex, click: () => set({ color: hex }),
+      })),
+    },
+    {
+      label: 'Recibe lo nuevo de',
+      submenu: auto.CATEGORIES.map((c) => ({
+        label: c, type: 'checkbox', checked: auto.receivesOf(g).includes(c),
+        click: (mi) => { auto.setReceives(id, c, mi.checked); changed(); },
+      })),
+    },
+    { label: 'Abrir carpeta del grupo', click: () => shell.openPath(store.groupDir(g)) },
+    { type: 'separator' },
+    { label: 'Nuevo grupo', click: newGroup },
+    { label: 'Ordenar escritorio…', click: openOrganizer },
+    { type: 'separator' },
+    { label: 'Eliminar grupo…', enabled: !store.cfg.locked, click: () => deleteGroupAsk(id) },
+  ]).popup({ window: overlay });
+}
+
+function itemMenu(p, id) {
+  const others = store.cfg.groups.filter((g) => g.id !== id);
+  const run = (fn) => () => {
+    try { fn(); } catch (e) { dialog.showErrorBox('No se pudo mover', e.message); }
+    changed();
+  };
+  Menu.buildFromTemplate([
+    { label: 'Abrir', click: () => shell.openPath(p) },
+    { label: 'Mostrar en el Explorador', click: () => shell.showItemInFolder(p) },
+    { type: 'separator' },
+    {
+      label: 'Mover a', enabled: others.length > 0 && !store.cfg.locked,
+      submenu: others.map((g) => ({ label: g.name, click: run(() => store.moveIntoGroup(p, g.id)) })),
+    },
+    { label: 'Devolver al escritorio', enabled: !store.cfg.locked, click: run(() => auto.remember(store.moveTo(p, store.desktop))) },
+  ]).popup({ window: overlay });
+}
+
+function trayImage() {
+  // Icono de 16×16 dibujado a mano: cuatro cuadrados.
+  const size = 16;
+  const buf = Buffer.alloc(size * size * 4);
+  for (let y = 0; y < size; y++) for (let x = 0; x < size; x++) {
+    const inside = (v) => (v >= 1 && v <= 6) || (v >= 9 && v <= 14);
+    if (inside(x) && inside(y)) buf.fill(255, (y * size + x) * 4, (y * size + x) * 4 + 4);
+  }
+  return nativeImage.createFromBitmap(buf, { width: size, height: size });
+}
+
+// Inicio con Windows: acceso directo en la carpeta Inicio del usuario (sirve en desarrollo y empaquetada).
+function startupLink() {
+  return path.join(app.getPath('appData'), 'Microsoft', 'Windows', 'Start Menu', 'Programs', 'Startup', 'Escritorio en grupos.lnk');
+}
+
+function setStartup(on) {
+  const lnk = startupLink();
+  if (!on) { fs.rmSync(lnk, { force: true }); return; }
+  shell.writeShortcutLink(lnk, 'create', {
+    target: process.execPath,
+    args: app.isPackaged ? '' : `"${app.getAppPath()}"`,
+    cwd: app.isPackaged ? path.dirname(process.execPath) : app.getAppPath(),
+    description: 'Escritorio en grupos',
+  });
+}
+
+function buildTrayMenu() {
+  if (!tray) return;
+  tray.setContextMenu(Menu.buildFromTemplate([
+    { label: 'Ordenar escritorio…', click: openOrganizer },
+    { label: 'Nuevo grupo', click: newGroup },
+    lockItem(),
+    { label: 'Auto-ordenar lo nuevo', type: 'checkbox', checked: !!store.cfg.autoSort, click: (mi) => setAutoSort(mi.checked) },
+    {
+      label: 'Mostrar grupos', type: 'checkbox', checked: store.cfg.visible,
+      click: (mi) => { store.cfg.visible = mi.checked; store.save(); mi.checked ? overlay.showInactive() : overlay.hide(); },
+    },
+    {
+      label: 'Iniciar con Windows', type: 'checkbox', checked: fs.existsSync(startupLink()),
+      click: (mi) => { setStartup(mi.checked); buildTrayMenu(); },
+    },
+    { type: 'separator' },
+    { label: 'Abrir carpeta de grupos', click: () => { store.ensureRoot(); shell.openPath(store.cfg.root); } },
+    { label: `Deshacer todos los movimientos (${store.journal.length})…`, enabled: store.journal.length > 0, click: undoAllAsk },
+    { type: 'separator' },
+    { label: 'Salir', click: () => app.quit() },
+  ]));
+}
+
+// Bloqueo: impide arrastrar, mover, renombrar o eliminar grupos y elementos por accidente.
+// «Ordenar escritorio» y «Deshacer» siguen disponibles porque piden confirmación.
+function setLocked(v) {
+  store.cfg.locked = !!v;
+  store.save();
+  changed();
+}
+
+// Al activarlo, lo que ya hay en el escritorio se respeta: solo se ordena lo que llegue después.
+async function setAutoSort(v) {
+  store.cfg.autoSort = !!v;
+  store.save();
+  buildTrayMenu();
+  if (!v) return;
+  auto.snapshot();
+  const { lines, missing } = auto.summary();
+  await dialog.showMessageBox({
+    type: 'info',
+    message: 'Auto-orden activado',
+    detail: 'A partir de ahora, lo nuevo que llegue al escritorio irá solo a su grupo. Lo que ya está no se toca.\n\n'
+      + (lines.length ? lines.join('\n') : 'Ningún grupo recibe nada todavía.')
+      + (missing.length ? `\n\nSe quedan en el escritorio: ${missing.join(', ')}.` : '')
+      + '\n\nCámbialo con clic derecho en un grupo → «Recibe lo nuevo de». No se mueven carpetas ni archivos vacíos que crees a mano.',
+  });
+}
+
+function lockItem() {
+  return {
+    label: 'Bloquear distribución', type: 'checkbox', checked: !!store.cfg.locked,
+    accelerator: 'Ctrl+Alt+L', click: (mi) => setLocked(mi.checked),
+  };
+}
+
+async function undoAllAsk() {
+  const { response } = await dialog.showMessageBox({
+    type: 'question', buttons: ['Deshacer', 'Cancelar'], defaultId: 1, cancelId: 1,
+    message: `¿Devolver ${store.journal.length} movimientos a su sitio original?`,
+    detail: 'Los grupos se quedan, pero vacíos.',
+  });
+  if (response !== 0) return;
+  const { moved, errors } = store.undoAll();
+  auto.snapshot();
+  changed();
+  dialog.showMessageBox({
+    message: `${moved} elementos devueltos.`,
+    detail: errors.length ? `No se pudieron devolver:\n${errors.join('\n')}` : '',
+  });
+}
+
+// ---------- arranque ----------
+app.on('second-instance', openOrganizer);
+app.on('window-all-closed', () => { /* sigue en la bandeja */ });
+app.on('will-quit', () => globalShortcut.unregisterAll());
+
+app.whenReady().then(() => {
+  store = new Store(app.getPath('userData'), TEST_DIR || app.getPath('desktop'));
+  if (!app.isPackaged) app.setAppUserModelId(process.execPath); // necesario para los avisos de Windows en desarrollo
+  auto = createAutoSort({ store, suggest, appPath: app.getAppPath(), changed });
+  auto.snapshot();
+  registerIpc();
+  createOverlay();
+  tray = new Tray(trayImage());
+  tray.setToolTip('Escritorio en grupos');
+  tray.on('click', openOrganizer);
+  buildTrayMenu();
+  setupWatchers();
+  startDesktopWatch();
+  if (!globalShortcut.register('Control+Alt+L', () => setLocked(!store.cfg.locked))) {
+    console.warn('El atajo Ctrl+Alt+L lo usa otra aplicación');
+  }
+  if (process.env.ESCRITORIO_SMOKE) require('./smoke')({ app, store, auto, applyPlan, desktopItems, getOverlay: () => overlay, openOrganizer, getOrganizer: () => organizer, changed });
+  else if (!store.cfg.groups.length) openOrganizer();
+});

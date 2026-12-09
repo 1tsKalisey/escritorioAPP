@@ -1,0 +1,14 @@
+{
+  "name": "escritorio-app",
+  "version": "0.1.0",
+  "description": "Organiza el escritorio de Windows en grupos compactos o en carrusel",
+  "main": "src/main.js",
+  "private": true,
+  "scripts": {
+    "start": "electron ."
+  },
+  "dependencies": {
+    "electron": "^45.6.2",
+    "koffi": "^3.5.0"
+  }
+}
