@@ -3,7 +3,7 @@
 const fs = require('fs');
 const path = require('path');
 
-module.exports = async function smoke({ app, store, auto, applyPlan, desktopItems, getOverlay, openOrganizer, getOrganizer, changed }) {
+module.exports = async function smoke({ app, store, auto, applyPlan, desktopItems, getOverlay, openOrganizer, getOrganizer, changed, rules, openRules, rulesWins }) {
   const out = path.dirname(store.desktop);
   const wait = (ms) => new Promise((r) => setTimeout(r, ms));
   const log = (...a) => console.log('[smoke]', ...a);
@@ -83,6 +83,49 @@ module.exports = async function smoke({ app, store, auto, applyPlan, desktopItem
     log('auto-orden', JSON.stringify(Object.fromEntries([...Object.keys(nuevos), 'Nueva carpeta'].map((n) => [n, where(n)]))));
     log('lo que ya estaba sigue en', where('viejo.pdf'));
     log('grupos', JSON.stringify(store.cfg.groups.map((g) => [g.name, g.style, g.color, store.listItems(g).length])));
+
+    // Reglas propias: palabras > extensiones > tipos; lanzadores frente a juegos; Ordenar y auto-orden coinciden.
+    {
+      const { shell } = require('electron');
+      const exeDir = path.join(out, 'exes-falsos', 'Steam');
+      fs.mkdirSync(exeDir, { recursive: true });
+      const steamExe = path.join(exeDir, 'steam.exe');
+      fs.writeFileSync(steamExe, 'MZ');
+      const seed = {
+        'escena.blend': 'blend', 'factura enero.pdf': 'pdf', 'apuntes.pdf': 'pdf', 'Juego Steam.url': '[InternetShortcut]\nURL=steam://rungameid/42\n',
+      };
+      for (const [n, body] of Object.entries(seed)) fs.writeFileSync(path.join(D, n), body);
+      shell.writeShortcutLink(path.join(D, 'Steam.lnk'), { target: steamExe });
+      shell.writeShortcutLink(path.join(D, 'Un juego de Riot.lnk'), { target: steamExe, args: '--launch-product=valorant' });
+      const mine = store.createGroup('Mis cosas', { x: 700, y: 400 });
+      const lan = store.createGroup('Tiendas', { x: 700, y: 480 });
+      rules.setRules(mine.id, { ext: ['blend', '.BLEND'], words: ['Factura'], receives: [] });
+      rules.setRules(lan.id, { ext: [], words: [], receives: ['Lanzadores'] });
+      const names = ['escena.blend', 'factura enero.pdf', 'apuntes.pdf', 'Juego Steam.url', 'Steam.lnk', 'Un juego de Riot.lnk'];
+      const items = desktopItems().filter((i) => names.includes(i.name));
+      const got = Object.fromEntries(items.map((i) => {
+        const m = rules.match(i);
+        return [i.name, `${m.group ? m.group.name : '—'} (${m.why || m.category}) · sugerir=${i.suggest}`];
+      }));
+      log('reglas', JSON.stringify(got, null, 1));
+      log('reglas: sugerir y auto-orden coinciden', items.every((i) => (rules.match(i).group || {}).name === i.suggest || !rules.match(i).group));
+      log('reglas: extensiones limpias', JSON.stringify(store.group(mine.id).rules));
+      openRules(mine.id);
+      await wait(2000);
+      const rw = rulesWins.get(mine.id);
+      await shot(rw, 'reglas.png');
+      rw.close();
+      // Auto-orden con regla propia
+      auto.snapshot();
+      fs.writeFileSync(path.join(D, 'factura febrero.pdf'), 'pdf');
+      fs.writeFileSync(path.join(D, 'modelo.blend'), 'blend');
+      await wait(9000);
+      log('reglas en auto-orden', where('factura febrero.pdf'), where('modelo.blend'));
+      for (const n of [...names, 'factura febrero.pdf', 'modelo.blend']) fs.rmSync(path.join(D, n), { force: true });
+      for (const g of store.cfg.groups) for (const it of store.listItems(g)) if ([...names, 'factura febrero.pdf', 'modelo.blend'].includes(it.name)) fs.rmSync(it.path, { force: true });
+      store.deleteGroup(mine.id); store.deleteGroup(lan.id);
+      fs.rmSync(path.join(out, 'exes-falsos'), { recursive: true, force: true });
+    }
 
     const undo = store.undoAll();
     log('deshecho', undo.moved, 'errores', undo.errors, 'en escritorio', desktopItems().length);

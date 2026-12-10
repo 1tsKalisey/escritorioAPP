@@ -1,4 +1,4 @@
-// Auto-orden: lo que aparece nuevo en el escritorio va solo al grupo que recibe su tipo.
+// Auto-orden: lo que aparece nuevo en el escritorio va solo al grupo que le toca según las reglas (rules.js).
 // Solo actúa sobre elementos nuevos (no sobre lo que ya estaba al arrancar o al activarlo),
 // espera a que el archivo deje de cambiar y no toca carpetas ni archivos recién creados a mano.
 const fs = require('fs');
@@ -6,14 +6,13 @@ const path = require('path');
 const { Notification } = require('electron');
 const { samePath, isInside } = require('./store');
 
-const CATEGORIES = ['Documentos', 'Imágenes', 'Comprimidos', 'Juegos', 'Aplicaciones', 'Otros'];
 const TEMP_EXT = ['.crdownload', '.part', '.partial', '.tmp', '.download', '.opdownload'];
 // «Nueva carpeta», «Nuevo documento de texto.txt», «New folder»…: el usuario los está creando a mano.
 const TEMPLATE_NAME = /^(nuev[oa]|new)\b/i;
 const STABLE_MS = 4000;
 const TICK_MS = 1500;
 
-function createAutoSort({ store, suggest, appPath, changed }) {
+function createAutoSort({ store, rules, appPath, changed }) {
   let known = new Set();
   const pending = new Map();
   const notes = [];
@@ -27,26 +26,6 @@ function createAutoSort({ store, suggest, appPath, changed }) {
   }
 
   function remember(p) { known.add(key(p)); }
-
-  function receivesOf(g) {
-    if (Array.isArray(g.receives)) return g.receives;
-    const match = CATEGORIES.find((c) => c.toLowerCase() === g.name.toLowerCase());
-    return match ? [match] : [];
-  }
-
-  function groupFor(category) {
-    return store.cfg.groups.find((g) => receivesOf(g).includes(category));
-  }
-
-  // Un tipo solo puede ir a un grupo: al marcarlo en uno se quita de los demás.
-  function setReceives(groupId, category, on) {
-    for (const g of store.cfg.groups) {
-      const list = receivesOf(g).filter((c) => c !== category);
-      if (g.id === groupId && on) list.push(category);
-      g.receives = list;
-    }
-    store.save();
-  }
 
   function schedule() {
     if (store.cfg.autoSort && !timer) timer = setTimeout(tick, TICK_MS);
@@ -83,8 +62,7 @@ function createAutoSort({ store, suggest, appPath, changed }) {
 
     const moved = [];
     for (const it of ready) {
-      const category = suggest(it);
-      const g = groupFor(category);
+      const { group: g } = rules.match(it);
       if (!g) continue;
       try {
         const dest = store.moveIntoGroup(it.path, g.id);
@@ -122,18 +100,7 @@ function createAutoSort({ store, suggest, appPath, changed }) {
     if (notes.length > 10) notes.shift();
   }
 
-  // Resumen al activar: qué tipo va a qué grupo y qué tipos se quedan en el escritorio.
-  function summary() {
-    const lines = [];
-    const missing = [];
-    for (const c of CATEGORIES) {
-      const g = groupFor(c);
-      if (g) lines.push(`${c} → ${g.name}`); else missing.push(c);
-    }
-    return { lines, missing };
-  }
-
-  return { snapshot, remember, schedule, tick, receivesOf, setReceives, summary, CATEGORIES };
+  return { snapshot, remember, schedule, tick };
 }
 
-module.exports = { createAutoSort, CATEGORIES };
+module.exports = { createAutoSort };

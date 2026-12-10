@@ -1,0 +1,48 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+  <meta charset="utf-8">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'self'; style-src 'self'">
+  <title>Reglas del grupo</title>
+  <link rel="stylesheet" href="rules.css">
+</head>
+<body>
+  <header class="titlebar"><span class="dot" id="dot"></span><span id="title">Reglas del grupo</span></header>
+
+  <main>
+    <p class="intro">Elige qué va a este grupo al pulsar <b>Sugerir grupos</b> y, con el auto-orden activado, lo nuevo que llegue al escritorio. Las palabras mandan sobre las extensiones, y estas sobre los tipos.</p>
+
+    <section>
+      <h2>Tipos</h2>
+      <div class="types" id="types"></div>
+    </section>
+
+    <section>
+      <h2>Extensiones</h2>
+      <div class="chips" id="extChips"></div>
+      <input id="extInput" placeholder="p. ej. .iso .blend psd  (Intro para añadir)" autocomplete="off">
+      <p class="hint">Una extensión solo puede ir a un grupo: si otro la tenía, pasa a este.</p>
+    </section>
+
+    <section>
+      <h2>Palabras</h2>
+      <div class="chips" id="wordChips"></div>
+      <input id="wordInput" placeholder="p. ej. steam, minecraft, factura  (Intro para añadir)" autocomplete="off">
+      <p class="hint">Se buscan en el nombre, en el destino y argumentos del acceso directo y en la dirección de los .url. Da igual mayúsculas o tildes.</p>
+    </section>
+
+    <section class="preview">
+      <h2>En el escritorio ahora <span id="count" class="count">0</span></h2>
+      <ul id="matches"></ul>
+    </section>
+  </main>
+
+  <footer>
+    <button id="cancel" class="ghost">Cancelar</button>
+    <button id="saveMove" class="ghost">Guardar y mover ya</button>
+    <button id="save" class="primary">Guardar</button>
+  </footer>
+
+  <script src="rules-ui.js"></script>
+</body>
+</html>

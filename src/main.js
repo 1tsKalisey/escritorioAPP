@@ -6,6 +6,7 @@ const { Store, samePath, isInside, colorFor, PALETTE } = require('./store');
 const native = require('./native');
 const { iconFor } = require('./icons');
 const { createAutoSort } = require('./autosort');
+const { createRules } = require('./rules');
 
 // Modo prueba: ESCRITORIO_DIR apunta a una carpeta falsa en lugar del escritorio real.
 const TEST_DIR = process.env.ESCRITORIO_DIR ? path.resolve(process.env.ESCRITORIO_DIR) : null;
@@ -13,7 +14,8 @@ if (TEST_DIR) app.setPath('userData', path.join(path.dirname(TEST_DIR), 'escrito
 
 if (!app.requestSingleInstanceLock()) app.quit();
 
-let store, overlay, organizer, tray, auto;
+let store, overlay, organizer, tray, auto, rules;
+const rulesWins = new Map(); // id de grupo → ventana de reglas
 const iconCache = new Map();
 let watchers = [];
 let changeTimer = null;
@@ -132,6 +134,21 @@ function openOrganizer() {
   organizer.loadFile(path.join(__dirname, 'organizer.html'));
 }
 
+function openRules(id) {
+  const old = rulesWins.get(id);
+  if (old && !old.isDestroyed()) { old.show(); old.focus(); return; }
+  const w = new BrowserWindow({
+    width: 560, height: 800, minWidth: 460, minHeight: 520,
+    title: 'Reglas del grupo', autoHideMenuBar: true,
+    backgroundMaterial: 'acrylic', backgroundColor: '#00000000',
+    titleBarStyle: 'hidden', titleBarOverlay: { color: '#00000000', symbolColor: '#e8e8ea', height: 40 },
+    webPreferences: { preload },
+  });
+  rulesWins.set(id, w);
+  w.on('closed', () => rulesWins.delete(id));
+  w.loadFile(path.join(__dirname, 'rules.html'), { query: { id } });
+}
+
 // Vigila si el usuario va al escritorio y, si la capa quedó tapada u oculta, la vuelve a mostrar.
 let wasDesktop = false;
 function startDesktopWatch() {
@@ -157,26 +174,10 @@ function nextSlot() {
 }
 
 // ---------- sugerencias de orden ----------
-const DOCS = ['.pdf', '.doc', '.docx', '.odt', '.rtf', '.txt', '.md', '.xls', '.xlsx', '.ods', '.csv', '.ppt', '.pptx', '.odp'];
-const IMAGES = ['.png', '.jpg', '.jpeg', '.gif', '.webp', '.bmp', '.svg', '.heic'];
-const ARCHIVES = ['.zip', '.rar', '.7z', '.tar', '.gz'];
-const GAMES = /steam|riot|valorant|league of legends|epic games|battle\.net|roblox|curseforge|minecraft|civilization|nikke|blitz|stacklands|shapez|plants vs|we were here|cornerwitch|ubisoft|gog galaxy|xbox|\bgames?\b/i;
-
+// El grupo que le tocaría según las reglas; si ninguno lo recibe, el nombre de su tipo (grupo nuevo).
 function suggest(it) {
-  if (it.isDir) return 'Carpetas';
-  const ext = path.extname(it.name).toLowerCase();
-  if (DOCS.includes(ext)) return 'Documentos';
-  if (IMAGES.includes(ext)) return 'Imágenes';
-  if (ARCHIVES.includes(ext)) return 'Comprimidos';
-  if (['.lnk', '.url', '.exe'].includes(ext)) {
-    let target = '';
-    try {
-      if (ext === '.lnk') target = shell.readShortcutLink(it.path).target || '';
-      if (ext === '.url') target = fs.readFileSync(it.path, 'utf8');
-    } catch { /* acceso roto */ }
-    return GAMES.test(`${it.name} ${target}`) ? 'Juegos' : 'Aplicaciones';
-  }
-  return 'Otros';
+  const { group, category } = rules.match(it);
+  return group ? group.name : category;
 }
 
 function desktopItems() {
@@ -268,6 +269,51 @@ function registerIpc() {
     groups: store.cfg.groups.map((g) => ({ name: g.name, color: g.color || colorFor(g.name), count: store.listItems(g).length })),
   }));
   ipcMain.handle('apply-plan', (_e, plan) => applyPlan(plan));
+
+  // ---- ventana de reglas propias ----
+  const draftOf = (id, d) => ({
+    id,
+    ext: Array.isArray(d && d.ext) ? d.ext : [],
+    words: Array.isArray(d && d.words) ? d.words : [],
+    receives: Array.isArray(d && d.receives) ? d.receives.filter((c) => rules.CATEGORIES.includes(c)) : [],
+  });
+  ipcMain.handle('rules-get', (_e, id) => {
+    const g = store.group(id);
+    if (!g) return null;
+    const owners = {};
+    for (const o of store.cfg.groups) {
+      if (o.id === id) continue;
+      for (const c of rules.receivesOf(o)) owners[c] = o.name;
+      for (const e of rules.rulesOf(o).ext) owners[e] = o.name;
+    }
+    return {
+      name: g.name, color: g.color || colorFor(g.name), locked: !!store.cfg.locked,
+      categories: rules.CATEGORIES, receives: rules.receivesOf(g), ...rules.rulesOf(g), owners,
+    };
+  });
+  // Qué elementos del escritorio irían a este grupo con el borrador (sin guardar nada).
+  ipcMain.handle('rules-preview', (_e, id, d) => {
+    const draft = draftOf(id, d);
+    return desktopItems()
+      .filter((it) => !it.locked)
+      .map((it) => ({ it, m: rules.match(it, draft) }))
+      .filter(({ m }) => m.group && m.group.id === id)
+      .map(({ it, m }) => ({ path: it.path, label: it.label, why: m.why }));
+  });
+  ipcMain.handle('rules-save', (_e, id, d, moveNow) => {
+    const g = store.group(id);
+    if (!g) return { moved: 0, errors: ['El grupo ya no existe'] };
+    rules.setRules(id, draftOf(id, d));
+    let res = { moved: 0, errors: [] };
+    if (moveNow && !store.cfg.locked) {
+      const plan = desktopItems().filter((it) => !it.locked && (rules.match(it).group || {}).id === id);
+      res = applyPlan(plan.map((it) => ({ path: it.path, group: g.name })));
+      auto.snapshot();
+    }
+    changed();
+    return res;
+  });
+  ipcMain.on('rules-close', (e) => BrowserWindow.fromWebContents(e.sender)?.close());
 }
 
 // ---------- menús ----------
@@ -332,11 +378,16 @@ function groupMenu(id) {
     },
     {
       label: 'Recibe lo nuevo de',
-      submenu: auto.CATEGORIES.map((c) => ({
-        label: c, type: 'checkbox', checked: auto.receivesOf(g).includes(c),
-        click: (mi) => { auto.setReceives(id, c, mi.checked); changed(); },
-      })),
+      submenu: [
+        ...rules.CATEGORIES.map((c) => ({
+          label: c, type: 'checkbox', checked: rules.receivesOf(g).includes(c),
+          click: (mi) => { rules.setReceives(id, c, mi.checked); changed(); },
+        })),
+        { type: 'separator' },
+        { label: 'Reglas propias (extensiones, palabras)…', click: () => openRules(id) },
+      ],
     },
+    { label: 'Reglas propias…', click: () => openRules(id) },
     { label: 'Abrir carpeta del grupo', click: () => shell.openPath(store.groupDir(g)) },
     { type: 'separator' },
     { label: 'Nuevo grupo', click: newGroup },
@@ -429,14 +480,14 @@ async function setAutoSort(v) {
   buildTrayMenu();
   if (!v) return;
   auto.snapshot();
-  const { lines, missing } = auto.summary();
+  const { lines, missing } = rules.summary();
   await dialog.showMessageBox({
     type: 'info',
     message: 'Auto-orden activado',
     detail: 'A partir de ahora, lo nuevo que llegue al escritorio irá solo a su grupo. Lo que ya está no se toca.\n\n'
       + (lines.length ? lines.join('\n') : 'Ningún grupo recibe nada todavía.')
       + (missing.length ? `\n\nSe quedan en el escritorio: ${missing.join(', ')}.` : '')
-      + '\n\nCámbialo con clic derecho en un grupo → «Recibe lo nuevo de». No se mueven carpetas ni archivos vacíos que crees a mano.',
+      + '\n\nCámbialo con clic derecho en un grupo → «Reglas propias…». No se mueven carpetas ni archivos vacíos que crees a mano.',
   });
 }
 
@@ -477,7 +528,8 @@ app.whenReady().then(() => {
   // Por si la capa nunca avisa de que ha pintado.
   setTimeout(() => { if (!gate.painted) { bootLog('sin aviso de pintado: se muestra igual'); gate.painted = true; tryShowOverlay(); } }, 20000);
   if (!app.isPackaged) app.setAppUserModelId(process.execPath); // necesario para los avisos de Windows en desarrollo
-  auto = createAutoSort({ store, suggest, appPath: app.getAppPath(), changed });
+  rules = createRules({ store, shell });
+  auto = createAutoSort({ store, rules, appPath: app.getAppPath(), changed });
   auto.snapshot();
   registerIpc();
   createOverlay();
@@ -490,6 +542,6 @@ app.whenReady().then(() => {
   if (!globalShortcut.register('Control+Alt+L', () => setLocked(!store.cfg.locked))) {
     console.warn('El atajo Ctrl+Alt+L lo usa otra aplicación');
   }
-  if (process.env.ESCRITORIO_SMOKE) require('./smoke')({ app, store, auto, applyPlan, desktopItems, getOverlay: () => overlay, openOrganizer, getOrganizer: () => organizer, changed });
+  if (process.env.ESCRITORIO_SMOKE) require('./smoke')({ app, store, auto, applyPlan, desktopItems, getOverlay: () => overlay, openOrganizer, getOrganizer: () => organizer, changed, rules, openRules, rulesWins });
   else if (!store.cfg.groups.length) openOrganizer();
 });

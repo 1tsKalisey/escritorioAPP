@@ -18,11 +18,17 @@ La primera vez se abre **Ordenar escritorio**: asigna cada elemento a un grupo (
 
 - Arrastra un grupo por su título para colocarlo; la posición se guarda.
 - Clic derecho en un grupo: renombrar, compacto/carrusel, iconos por fila y filas del carrusel, columnas al desplegar, orden alfabético, abrir carpeta, eliminar (devuelve los archivos al escritorio).
+- **Reglas propias** (clic derecho en un grupo → «Reglas propias…»): decide qué va a cada grupo con
+  - **tipos**: Documentos, Imágenes, Comprimidos, Juegos, Lanzadores (Steam, Epic, Battle.net, Riot Client, CurseForge, GOG, EA, Ubisoft…), Aplicaciones, Otros;
+  - **extensiones** (`.iso`, `.blend`, `psd`…);
+  - **palabras** que se buscan en el nombre, en el destino y argumentos del acceso directo y en la dirección de los `.url` (sin importar mayúsculas ni tildes).
+
+  Prioridad: palabras > extensiones > tipos. Un tipo o una extensión solo pueden ir a un grupo (al ponerlos en uno se quitan del otro); si dos grupos tienen la misma palabra, gana el primero. La ventana muestra en vivo qué hay ahora en el escritorio que iría a ese grupo y permite «Guardar y mover ya». Las mismas reglas las usan *Sugerir grupos* y el auto-orden. Un acceso a un lanzador con argumentos para abrir un juego concreto (Valorant y LoL van por el cliente de Riot) cuenta como juego; si ningún grupo recibe Lanzadores, van con los Juegos.
 - Arrastra un icono dentro de su grupo para cambiarle el sitio (en el carrusel, pásalo por encima de una flecha para cambiar de página). El orden se guarda.
 - Clic derecho en un icono: abrir, mostrar en el Explorador, mover a otro grupo, devolver al escritorio.
 - Arrastra iconos entre grupos, o archivos desde el Explorador encima de un grupo.
 - **Bloquear distribución** (`Ctrl+Alt+L`, bandeja o clic derecho en un grupo): impide arrastrar grupos, mover iconos, soltar archivos, renombrar y eliminar. Abrir, desplegar y el carrusel siguen funcionando. Si intentas mover algo, el grupo se sacude y muestra un candado.
-- **Auto-ordenar lo nuevo** (bandeja, desactivado de serie): lo que llegue al escritorio después de activarlo va solo al grupo que recibe su tipo (Documentos, Imágenes, Comprimidos, Juegos, Aplicaciones, Otros). Se elige con clic derecho en un grupo → «Recibe lo nuevo de»; por defecto, cada grupo recibe el tipo que coincide con su nombre. Espera a que el archivo deje de cambiar y no toca carpetas, descargas a medias (`.crdownload`, `.part`…), archivos vacíos ni los «Nuevo…/Nueva carpeta» que crees a mano. Cada vez avisa con una notificación de Windows; un clic en ella lo devuelve al escritorio.
+- **Auto-ordenar lo nuevo** (bandeja, desactivado de serie): lo que llegue al escritorio después de activarlo va solo al grupo que le toca según las reglas propias (arriba). Los tipos también se cambian rápido con clic derecho en un grupo → «Recibe lo nuevo de»; por defecto, cada grupo recibe el tipo que coincide con su nombre. Espera a que el archivo deje de cambiar y no toca carpetas, descargas a medias (`.crdownload`, `.part`…), archivos vacíos ni los «Nuevo…/Nueva carpeta» que crees a mano. Cada vez avisa con una notificación de Windows; un clic en ella lo devuelve al escritorio.
 - Icono de la bandeja: ordenar, nuevo grupo, mostrar/ocultar, iniciar con Windows, **deshacer todos los movimientos**, salir.
 
 Configuración y registro de movimientos: `%APPDATA%\escritorio-app\config.json` y `movimientos.json`.
