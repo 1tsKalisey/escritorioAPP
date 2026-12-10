@@ -48,6 +48,22 @@ function tryShowOverlay() {
   gate.open = true;
   bootLog(`capa lista · GPU ${JSON.stringify(app.getGPUFeatureStatus().gpu_compositing)}`);
   if (store.cfg.visible) { overlay.showInactive(); bootLog('capa mostrada'); }
+  if (oldOverlay && !oldOverlay.isDestroyed()) oldOverlay.destroy();
+  oldOverlay = null;
+}
+
+// Si la capa se crea mientras Windows aún arranca, puede quedarse gris aunque ya haya pintado; al
+// volver a crearla sale transparente. Tras encender el PC se rehace en segundo plano un par de veces:
+// la nueva se enseña cuando ya está pintada y entonces se cierra la vieja, sin parpadeo.
+let oldOverlay = null;
+function rebuildOverlay(why) {
+  if (!overlay || overlay.isDestroyed() || oldOverlay) return;
+  bootLog(`rehaciendo la capa (${why})`);
+  oldOverlay = overlay;
+  gate.painted = false;
+  gate.open = false;
+  createOverlay();
+  setTimeout(() => { if (!gate.painted) { gate.painted = true; tryShowOverlay(); } }, 20000);
 }
 
 function desktopSources() {
@@ -95,7 +111,9 @@ function createOverlay() {
   overlay.loadFile(path.join(__dirname, 'overlay.html'));
   overlay.webContents.once('did-finish-load', () => bootLog('did-finish-load'));
   overlay.once('ready-to-show', () => bootLog('ready-to-show'));
-  const fit = () => overlay.setBounds(screen.getPrimaryDisplay().workArea);
+  if (createOverlay.wired) return;
+  createOverlay.wired = true;
+  const fit = () => { if (overlay && !overlay.isDestroyed()) overlay.setBounds(screen.getPrimaryDisplay().workArea); };
   screen.on('display-metrics-changed', fit);
   screen.on('display-added', fit);
   screen.on('display-removed', fit);
@@ -236,8 +254,8 @@ function registerIpc() {
     changed();
   });
 
-  ipcMain.on('painted', () => {
-    if (gate.painted) return;
+  ipcMain.on('painted', (e) => {
+    if (gate.painted || !overlay || e.sender !== overlay.webContents) return;
     gate.painted = true;
     bootLog('capa pintada');
     tryShowOverlay();
@@ -454,6 +472,8 @@ app.whenReady().then(() => {
   store = new Store(app.getPath('userData'), TEST_DIR || app.getPath('desktop'));
   bootLog(`whenReady${BOOT ? ' · recién encendido: espera 10 s' : ''}`);
   setTimeout(() => { gate.settled = true; tryShowOverlay(); }, BOOT && !TEST_DIR ? 10000 : 0);
+  if (BOOT && !TEST_DIR) for (const s of [45, 150]) setTimeout(() => rebuildOverlay(`${s} s tras abrir`), s * 1000);
+  if (TEST_DIR && process.env.ESCRITORIO_REBUILD) setTimeout(() => rebuildOverlay('prueba'), 3000);
   // Por si la capa nunca avisa de que ha pintado.
   setTimeout(() => { if (!gate.painted) { bootLog('sin aviso de pintado: se muestra igual'); gate.painted = true; tryShowOverlay(); } }, 20000);
   if (!app.isPackaged) app.setAppUserModelId(process.execPath); // necesario para los avisos de Windows en desarrollo
