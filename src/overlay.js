@@ -169,6 +169,7 @@ function itemEl(it, g, idx) {
   const d = el('div', 'item');
   d.title = it.name;
   d.draggable = !locked;
+  d.dataset.path = it.path;
   d.style.setProperty('--i', idx);
   d.append(img(it.path, 'icon', it.isDir, d), el('span', 'label', it.label));
   d.addEventListener('dblclick', () => {
@@ -182,7 +183,9 @@ function itemEl(it, g, idx) {
   d.addEventListener('dragstart', (e) => {
     e.dataTransfer.setData(ITEM_MIME, it.path);
     e.dataTransfer.effectAllowed = 'move';
+    requestAnimationFrame(() => d.classList.add('dragged'));
   });
+  d.addEventListener('dragend', () => d.classList.remove('dragged'));
   return d;
 }
 
@@ -249,6 +252,16 @@ function carousel(g) {
   };
   prev.onclick = () => go(page[g.id] - 1);
   next.onclick = () => go(page[g.id] + 1);
+  // Al arrastrar un icono sobre una flecha, el carrusel pasa de página para poder soltarlo allí.
+  let dragFlip = 0;
+  for (const [b, dir] of [[prev, -1], [next, 1]]) {
+    b.addEventListener('dragover', () => {
+      const now = Date.now();
+      if (now - dragFlip < 650) return;
+      dragFlip = now;
+      go(page[g.id] + dir);
+    });
+  }
   let wheelLock = 0;
   row.addEventListener('wheel', (e) => {
     e.preventDefault();
@@ -310,6 +323,21 @@ function wireHead(head, box, g) {
   });
 }
 
+// Dónde caería un icono soltado en (x, y): delante de qué elemento del grupo.
+function dropSlot(box, e) {
+  const target = e.target.closest && e.target.closest('.item');
+  if (!target || !box.contains(target)) return null;
+  const items = [...box.querySelectorAll('.item')];
+  const r = target.getBoundingClientRect();
+  const after = e.clientX > r.left + r.width / 2;
+  const before = after ? items[items.indexOf(target) + 1] : target;
+  return { target, after, before: before ? before.dataset.path : null };
+}
+
+function clearMarks(box) {
+  box.querySelectorAll('.insert-before, .insert-after').forEach((x) => x.classList.remove('insert-before', 'insert-after'));
+}
+
 function wireDrop(box, g) {
   box.addEventListener('dragover', (e) => {
     const t = e.dataTransfer.types;
@@ -317,15 +345,26 @@ function wireDrop(box, g) {
     if (t.includes(ITEM_MIME) || t.includes('Files')) {
       e.preventDefault();
       box.classList.add('drop');
+      clearMarks(box);
+      const slot = t.includes(ITEM_MIME) ? dropSlot(box, e) : null;
+      if (slot) slot.target.classList.add(slot.after ? 'insert-after' : 'insert-before');
     }
   });
   box.addEventListener('dragenter', () => { if (locked) nudge(box); });
-  box.addEventListener('dragleave', (e) => { if (!box.contains(e.relatedTarget)) box.classList.remove('drop'); });
+  box.addEventListener('dragleave', (e) => {
+    if (!box.contains(e.relatedTarget)) { box.classList.remove('drop'); clearMarks(box); }
+  });
   box.addEventListener('drop', async (e) => {
     e.preventDefault();
     box.classList.remove('drop');
+    clearMarks(box);
     const p = e.dataTransfer.getData(ITEM_MIME);
-    if (p) return bridge.invoke('move-item', p, g.id);
+    if (p) {
+      const slot = dropSlot(box, e);
+      // Sin icono debajo: al final si es otro grupo; en el propio grupo no cambia nada.
+      if (!slot && g.items.some((it) => it.path === p)) return;
+      return bridge.invoke('move-item', p, g.id, slot ? slot.before : null);
+    }
     const paths = [...e.dataTransfer.files].map((f) => bridge.pathFor(f)).filter(Boolean);
     if (paths.length) bridge.invoke('drop-files', paths, g.id);
   });

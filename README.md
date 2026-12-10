@@ -17,7 +17,8 @@ npm start
 La primera vez se abre **Ordenar escritorio**: asigna cada elemento a un grupo (o pulsa *Sugerir grupos*) y pulsa *Mover*. La carpeta que contiene esta app aparece bloqueada para que no se mueva a sí misma.
 
 - Arrastra un grupo por su título para colocarlo; la posición se guarda.
-- Clic derecho en un grupo: renombrar, compacto/carrusel, iconos por fila y filas del carrusel, columnas al desplegar, abrir carpeta, eliminar (devuelve los archivos al escritorio).
+- Clic derecho en un grupo: renombrar, compacto/carrusel, iconos por fila y filas del carrusel, columnas al desplegar, orden alfabético, abrir carpeta, eliminar (devuelve los archivos al escritorio).
+- Arrastra un icono dentro de su grupo para cambiarle el sitio (en el carrusel, pásalo por encima de una flecha para cambiar de página). El orden se guarda.
 - Clic derecho en un icono: abrir, mostrar en el Explorador, mover a otro grupo, devolver al escritorio.
 - Arrastra iconos entre grupos, o archivos desde el Explorador encima de un grupo.
 - **Bloquear distribución** (`Ctrl+Alt+L`, bandeja o clic derecho en un grupo): impide arrastrar grupos, mover iconos, soltar archivos, renombrar y eliminar. Abrir, desplegar y el carrusel siguen funcionando. Si intentas mover algo, el grupo se sacude y muestra un candado.

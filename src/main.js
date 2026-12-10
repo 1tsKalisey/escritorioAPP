@@ -185,9 +185,12 @@ function registerIpc() {
     if ('name' in patch || 'style' in patch || 'perPage' in patch || 'rows' in patch || 'cols' in patch || 'color' in patch) changed();
   });
 
-  ipcMain.handle('move-item', (_e, p, id) => {
+  // before: ruta del elemento delante del que se suelta (null = al final).
+  ipcMain.handle('move-item', (_e, p, id, before) => {
     if (store.cfg.locked || !store.isInGroup(p)) return;
-    try { store.moveIntoGroup(p, id); } catch (e) { dialog.showErrorBox('No se pudo mover', e.message); }
+    let dest = p;
+    try { dest = store.moveIntoGroup(p, id); } catch (e) { dialog.showErrorBox('No se pudo mover', e.message); return changed(); }
+    if (before !== undefined) store.reorder(id, path.basename(dest), before ? path.basename(before) : null);
     changed();
   });
 
@@ -254,6 +257,10 @@ function groupMenu(id) {
     {
       label: 'Filas del carrusel', enabled: g.style === 'carousel',
       submenu: [1, 2, 3, 4].map((n) => ({ label: String(n), type: 'radio', checked: (g.rows || 1) === n, click: () => set({ rows: n }) })),
+    },
+    {
+      label: 'Orden alfabético', enabled: !store.cfg.locked && !!(g.order && g.order.length),
+      click: () => { store.resetOrder(id); changed(); },
     },
     {
       label: 'Columnas al desplegar', enabled: g.style !== 'carousel',

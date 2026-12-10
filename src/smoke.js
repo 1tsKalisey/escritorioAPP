@@ -32,6 +32,21 @@ module.exports = async function smoke({ app, store, auto, applyPlan, desktopItem
     if (juegos) { store.updateGroup(juegos.id, { style: 'carousel', perPage: 4, rows: 2, x: 1300, y: 40 }); changed(); }
     await wait(1500);
     if (juegos) log('carrusel 4x2: hojas', await ov.webContents.executeJavaScript(`[...document.querySelectorAll('.group[data-id="${juegos.id}"] .sheet')].map((s) => s.children.length).join(',')`));
+    if (juegos) {
+      // Orden manual: el último pasa delante del primero; luego uno de Documentos entra en 2.º lugar.
+      const names = () => store.listItems(store.group(juegos.id)).map((i) => i.name);
+      const before = names();
+      const list = store.listItems(store.group(juegos.id));
+      await ov.webContents.executeJavaScript(`bridge.invoke('move-item', ${JSON.stringify(list[list.length - 1].path)}, '${juegos.id}', ${JSON.stringify(list[0].path)})`);
+      const after = names();
+      log('orden: último pasa a primero', after[0] === before[before.length - 1] && after[1] === before[0]);
+      const doc = store.listItems(store.groupByName('Documentos'))[0];
+      await ov.webContents.executeJavaScript(`bridge.invoke('move-item', ${JSON.stringify(doc.path)}, '${juegos.id}', ${JSON.stringify(store.listItems(store.group(juegos.id))[1].path)})`);
+      log('orden: entra de otro grupo en 2.º lugar', names()[1] === doc.name);
+      await ov.webContents.executeJavaScript(`bridge.invoke('move-item', ${JSON.stringify(path.join(store.groupDir(store.group(juegos.id)), doc.name))}, '${store.groupByName('Documentos').id}', null)`);
+      await wait(800);
+      log('orden en pantalla', await ov.webContents.executeJavaScript(`[...document.querySelectorAll('.group[data-id="${juegos.id}"] .item .label')].slice(0, 3).map((l) => l.textContent).join(' | ')`));
+    }
     log('grupos en pantalla', await ov.webContents.executeJavaScript('document.querySelectorAll(".group").length'));
     // Fondo oscuro solo para la captura: la ventana real es transparente.
     await ov.webContents.executeJavaScript(`document.body.style.background = 'radial-gradient(circle at 30% 30%, #1d2a3a, #07090d 70%)'; true`);

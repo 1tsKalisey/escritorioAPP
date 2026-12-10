@@ -112,13 +112,32 @@ class Store {
     this.save();
   }
 
+  // Primero lo que tiene orden manual (g.order, por nombre); lo demás detrás, por orden alfabético.
   listItems(g) {
     let entries = [];
     try { entries = fs.readdirSync(this.groupDir(g), { withFileTypes: true }); } catch { return []; }
+    const rank = new Map((g.order || []).map((n, i) => [n.toLowerCase(), i]));
+    const at = (it) => (rank.has(it.name.toLowerCase()) ? rank.get(it.name.toLowerCase()) : Infinity);
     return entries
       .filter((d) => !isHiddenName(d.name))
       .map((d) => ({ name: d.name, label: labelOf(d.name), path: path.join(this.groupDir(g), d.name), isDir: d.isDirectory() }))
-      .sort((a, b) => a.label.localeCompare(b.label, 'es', { sensitivity: 'base' }));
+      .sort((a, b) => at(a) - at(b) || a.label.localeCompare(b.label, 'es', { sensitivity: 'base' }));
+  }
+
+  // Coloca el elemento «name» justo antes de «before» (o al final si no hay before).
+  reorder(id, name, before) {
+    const g = this.group(id);
+    if (!g || name === before) return;
+    const names = this.listItems(g).map((it) => it.name).filter((n) => n !== name);
+    const i = before ? names.indexOf(before) : -1;
+    names.splice(i < 0 ? names.length : i, 0, name);
+    g.order = names;
+    this.save();
+  }
+
+  resetOrder(id) {
+    const g = this.group(id);
+    if (g) { delete g.order; this.save(); }
   }
 
   listDir(dir) {
