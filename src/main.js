@@ -1,5 +1,6 @@
 const { app, BrowserWindow, ipcMain, screen, shell, Tray, Menu, nativeImage, dialog, globalShortcut } = require('electron');
 const path = require('path');
+const os = require('os');
 const fs = require('fs');
 const { Store, samePath, isInside, colorFor, PALETTE } = require('./store');
 const native = require('./native');
@@ -18,6 +19,36 @@ let watchers = [];
 let changeTimer = null;
 
 const preload = path.join(__dirname, 'preload.js');
+
+// ---------- registro de arranque ----------
+// Justo tras encender el PC la composición de ventanas transparentes puede no estar lista y la capa
+// se ve gris. Se apunta cada paso en _Grupos\.escritorio-app\arranque.log para saber qué pasó.
+const T0 = Date.now();
+const BOOT = os.uptime() < 180; // la app se abrió en los 3 primeros minutos tras encender
+let bootLines = [`--- ${new Date().toISOString()} · encendido hace ${Math.round(os.uptime())} s`];
+function bootLog(msg) {
+  const line = `+${((Date.now() - T0) / 1000).toFixed(1)} s ${msg}`;
+  if (!store) { bootLines.push(line); return; }
+  try {
+    const f = path.join(path.dirname(store.file), 'arranque.log');
+    let old = '';
+    try { old = fs.readFileSync(f, 'utf8'); } catch { /* primera vez */ }
+    if (old.length > 60000) old = old.slice(-30000);
+    fs.writeFileSync(f, old + [...bootLines, line].join('\n') + '\n');
+    bootLines = [];
+  } catch { /* el registro nunca debe romper la app */ }
+}
+app.on('child-process-gone', (_e, d) => bootLog(`proceso ${d.type} terminado: ${d.reason} (${d.exitCode})`));
+app.on('gpu-info-update', () => bootLog('gpu-info-update'));
+
+// La capa solo se enseña cuando ya ha pintado y, si el PC acaba de encenderse, tras un margen extra.
+const gate = { painted: false, settled: false, open: false };
+function tryShowOverlay() {
+  if (gate.open || !gate.painted || !gate.settled || !overlay || overlay.isDestroyed()) return;
+  gate.open = true;
+  bootLog(`capa lista · GPU ${JSON.stringify(app.getGPUFeatureStatus().gpu_compositing)}`);
+  if (store.cfg.visible) { overlay.showInactive(); bootLog('capa mostrada'); }
+}
 
 function desktopSources() {
   const list = [{ dir: store.desktop, source: 'user' }];
@@ -62,7 +93,8 @@ function createOverlay() {
   });
   overlay.setIgnoreMouseEvents(true, { forward: true });
   overlay.loadFile(path.join(__dirname, 'overlay.html'));
-  overlay.once('ready-to-show', () => { if (store.cfg.visible) overlay.showInactive(); });
+  overlay.webContents.once('did-finish-load', () => bootLog('did-finish-load'));
+  overlay.once('ready-to-show', () => bootLog('ready-to-show'));
   const fit = () => overlay.setBounds(screen.getPrimaryDisplay().workArea);
   screen.on('display-metrics-changed', fit);
   screen.on('display-added', fit);
@@ -86,7 +118,7 @@ function openOrganizer() {
 let wasDesktop = false;
 function startDesktopWatch() {
   setInterval(() => {
-    if (!overlay || overlay.isDestroyed() || !store.cfg.visible) return;
+    if (!overlay || overlay.isDestroyed() || !store.cfg.visible || !gate.open) return;
     if (!overlay.isVisible() || overlay.isMinimized()) overlay.showInactive();
     const isDesk = native.foregroundIsDesktop();
     if (isDesk && !wasDesktop) native.raise(overlay);
@@ -204,6 +236,12 @@ function registerIpc() {
     changed();
   });
 
+  ipcMain.on('painted', () => {
+    if (gate.painted) return;
+    gate.painted = true;
+    bootLog('capa pintada');
+    tryShowOverlay();
+  });
   ipcMain.on('group-menu', (_e, id) => groupMenu(id));
   ipcMain.on('item-menu', (_e, p, id) => itemMenu(p, id));
 
@@ -344,7 +382,7 @@ function buildTrayMenu() {
     { label: 'Auto-ordenar lo nuevo', type: 'checkbox', checked: !!store.cfg.autoSort, click: (mi) => setAutoSort(mi.checked) },
     {
       label: 'Mostrar grupos', type: 'checkbox', checked: store.cfg.visible,
-      click: (mi) => { store.cfg.visible = mi.checked; store.save(); mi.checked ? overlay.showInactive() : overlay.hide(); },
+      click: (mi) => { store.cfg.visible = mi.checked; store.save(); if (!mi.checked) overlay.hide(); else if (gate.open) overlay.showInactive(); },
     },
     {
       label: 'Iniciar con Windows', type: 'checkbox', checked: fs.existsSync(startupLink()),
@@ -414,6 +452,10 @@ app.on('will-quit', () => globalShortcut.unregisterAll());
 
 app.whenReady().then(() => {
   store = new Store(app.getPath('userData'), TEST_DIR || app.getPath('desktop'));
+  bootLog(`whenReady${BOOT ? ' · recién encendido: espera 10 s' : ''}`);
+  setTimeout(() => { gate.settled = true; tryShowOverlay(); }, BOOT && !TEST_DIR ? 10000 : 0);
+  // Por si la capa nunca avisa de que ha pintado.
+  setTimeout(() => { if (!gate.painted) { bootLog('sin aviso de pintado: se muestra igual'); gate.painted = true; tryShowOverlay(); } }, 20000);
   if (!app.isPackaged) app.setAppUserModelId(process.execPath); // necesario para los avisos de Windows en desarrollo
   auto = createAutoSort({ store, suggest, appPath: app.getAppPath(), changed });
   auto.snapshot();

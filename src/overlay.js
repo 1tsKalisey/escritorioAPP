@@ -457,4 +457,5 @@ function render() {
   requestAnimationFrame(clampOpen);
 }
 
-refresh();
+// Avisa cuando el primer dibujado ya está en pantalla (dos fotogramas después).
+refresh().finally(() => requestAnimationFrame(() => requestAnimationFrame(() => bridge.send('painted'))));
