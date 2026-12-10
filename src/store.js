@@ -95,6 +95,7 @@ class Store {
       name, folder,
       style: pos.style || 'compact',
       perPage: 3,
+      rows: 1,
       color: colorFor(name),
       x: pos.x ?? 16, y: pos.y ?? 16,
     };
@@ -106,7 +107,7 @@ class Store {
   updateGroup(id, patch) {
     const g = this.group(id);
     if (!g) return;
-    for (const k of ['name', 'style', 'perPage', 'x', 'y', 'color']) if (k in patch) g[k] = patch[k];
+    for (const k of ['name', 'style', 'perPage', 'rows', 'cols', 'x', 'y', 'color']) if (k in patch) g[k] = patch[k];
     if (g.style !== 'compact' && g.style !== 'carousel') g.style = 'compact';
     this.save();
   }

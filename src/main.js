@@ -182,7 +182,7 @@ function registerIpc() {
   ipcMain.handle('update-group', (_e, id, patch) => {
     if (store.cfg.locked) for (const k of ['x', 'y', 'name']) delete patch[k];
     store.updateGroup(id, patch);
-    if ('name' in patch || 'style' in patch || 'perPage' in patch || 'color' in patch) changed();
+    if ('name' in patch || 'style' in patch || 'perPage' in patch || 'rows' in patch || 'cols' in patch || 'color' in patch) changed();
   });
 
   ipcMain.handle('move-item', (_e, p, id) => {
@@ -248,8 +248,18 @@ function groupMenu(id) {
     { label: 'Compacto (se despliega al hacer clic)', type: 'radio', checked: g.style === 'compact', click: () => set({ style: 'compact' }) },
     { label: 'Carrusel (fila con flechas)', type: 'radio', checked: g.style === 'carousel', click: () => set({ style: 'carousel' }) },
     {
-      label: 'Iconos por fila del carrusel', enabled: g.style === 'carousel',
+      label: 'Iconos por fila', enabled: g.style === 'carousel',
       submenu: [3, 4, 5, 6, 8].map((n) => ({ label: String(n), type: 'radio', checked: g.perPage === n, click: () => set({ perPage: n }) })),
+    },
+    {
+      label: 'Filas del carrusel', enabled: g.style === 'carousel',
+      submenu: [1, 2, 3, 4].map((n) => ({ label: String(n), type: 'radio', checked: (g.rows || 1) === n, click: () => set({ rows: n }) })),
+    },
+    {
+      label: 'Columnas al desplegar', enabled: g.style !== 'carousel',
+      submenu: [0, 3, 4, 5, 6, 8].map((n) => ({
+        label: n ? String(n) : 'Automático', type: 'radio', checked: (g.cols || 0) === n, click: () => set({ cols: n }),
+      })),
     },
     {
       label: 'Color',

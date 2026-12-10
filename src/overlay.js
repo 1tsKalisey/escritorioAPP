@@ -190,7 +190,7 @@ function grid(g) {
   const body = el('div', 'grid');
   if (justOpened.has(g.id)) { body.classList.add('anim'); justOpened.delete(g.id); }
   const n = g.items.length;
-  const cols = Math.min(8, Math.max(3, Math.ceil(Math.sqrt(n * 2))));
+  const cols = g.cols || Math.min(8, Math.max(3, Math.ceil(Math.sqrt(n * 2))));
   body.style.gridTemplateColumns = `repeat(${cols}, 80px)`;
   if (!n) body.append(el('div', 'empty', 'Suelta archivos aquí'));
   g.items.forEach((it, i) => body.append(itemEl(it, g, i)));
@@ -199,7 +199,9 @@ function grid(g) {
 
 function carousel(g) {
   const per = g.perPage || 3;
-  const pages = Math.max(1, Math.ceil(g.items.length / per));
+  const rows = g.rows || 1;
+  const size = per * rows;
+  const pages = Math.max(1, Math.ceil(g.items.length / size));
   page[g.id] = Math.min(page[g.id] || 0, pages - 1);
 
   const wrap = el('div', 'carousel');
@@ -215,7 +217,13 @@ function carousel(g) {
   viewport.style.width = `${per * 80 + (per - 1) * 6 + 16}px`;
   const track = el('div', 'track');
   if (!g.items.length) track.append(el('div', 'empty', 'Suelta archivos aquí'));
-  g.items.forEach((it, i) => track.append(itemEl(it, g, i)));
+  // Cada página es una rejilla de «per» columnas por «rows» filas.
+  for (let p = 0; p * size < g.items.length; p++) {
+    const sheet = el('div', 'sheet');
+    sheet.style.gridTemplateColumns = `repeat(${per}, 80px)`;
+    g.items.slice(p * size, (p + 1) * size).forEach((it, j) => sheet.append(itemEl(it, g, p * size + j)));
+    track.append(sheet);
+  }
   viewport.append(track);
 
   const dots = el('div', 'dots');
@@ -225,7 +233,7 @@ function carousel(g) {
   const apply = (animate) => {
     const p = page[g.id];
     const first = track.children[0];
-    const target = track.children[p * per];
+    const target = track.children[p];
     const offset = first && target ? target.offsetLeft - first.offsetLeft : 0;
     if (!animate) track.style.transition = 'none';
     track.style.transform = `translateX(${-offset}px)`;

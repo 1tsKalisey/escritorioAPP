@@ -29,8 +29,9 @@ module.exports = async function smoke({ app, store, auto, applyPlan, desktopItem
     log('movidos', res.moved, 'errores', res.errors);
 
     const juegos = store.groupByName('Juegos');
-    if (juegos) { store.updateGroup(juegos.id, { style: 'carousel', x: 1300, y: 40 }); changed(); }
+    if (juegos) { store.updateGroup(juegos.id, { style: 'carousel', perPage: 4, rows: 2, x: 1300, y: 40 }); changed(); }
     await wait(1500);
+    if (juegos) log('carrusel 4x2: hojas', await ov.webContents.executeJavaScript(`[...document.querySelectorAll('.group[data-id="${juegos.id}"] .sheet')].map((s) => s.children.length).join(',')`));
     log('grupos en pantalla', await ov.webContents.executeJavaScript('document.querySelectorAll(".group").length'));
     // Fondo oscuro solo para la captura: la ventana real es transparente.
     await ov.webContents.executeJavaScript(`document.body.style.background = 'radial-gradient(circle at 30% 30%, #1d2a3a, #07090d 70%)'; true`);
