@@ -31,6 +31,10 @@ La primera vez se abre **Ordenar escritorio**: asigna cada elemento a un grupo (
 - **Auto-ordenar lo nuevo** (bandeja, desactivado de serie): lo que llegue al escritorio después de activarlo va solo al grupo que le toca según las reglas propias (arriba). Los tipos también se cambian rápido con clic derecho en un grupo → «Recibe lo nuevo de»; por defecto, cada grupo recibe el tipo que coincide con su nombre. Espera a que el archivo deje de cambiar y no toca carpetas, descargas a medias (`.crdownload`, `.part`…), archivos vacíos ni los «Nuevo…/Nueva carpeta» que crees a mano. Cada vez avisa con una notificación de Windows; un clic en ella lo devuelve al escritorio.
 - Icono de la bandeja: ordenar, nuevo grupo, mostrar/ocultar, iniciar con Windows, **deshacer todos los movimientos**, salir.
 
+**Si se cae, se vuelve a abrir.** «Iniciar con Windows» arranca la app a través de `scripts\vigilante.cmd` (sin ventana), que la relanza a los 5 s si se cierra sola. Con «Salir» no se relanza. Las caídas quedan en `Escritorio\_Grupos\.escritorio-app\vigilante.log`; los errores, ventanas caídas y la memoria (cada 30 min) en `arranque.log`, y los volcados de fallos nativos en `%APPDATA%\escritorio-app\Crashpad`.
+
+**Memoria.** La app no usa la tarjeta gráfica (la capa se pinta por software): gasta unos 115 MB en vez de ~225 MB y no compite con los juegos. `$env:ESCRITORIO_GPU = 1` antes de `npm start` la vuelve a activar.
+
 Configuración y registro de movimientos: `%APPDATA%\escritorio-app\config.json` y `movimientos.json`.
 
 ## Prueba sin tocar el escritorio real

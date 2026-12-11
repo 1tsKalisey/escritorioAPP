@@ -1,4 +1,4 @@
-const { app, BrowserWindow, ipcMain, screen, shell, Tray, Menu, nativeImage, dialog, globalShortcut } = require('electron');
+const { app, BrowserWindow, ipcMain, screen, shell, Tray, Menu, nativeImage, dialog, globalShortcut, crashReporter } = require('electron');
 const path = require('path');
 const os = require('os');
 const fs = require('fs');
@@ -12,7 +12,16 @@ const { createRules } = require('./rules');
 const TEST_DIR = process.env.ESCRITORIO_DIR ? path.resolve(process.env.ESCRITORIO_DIR) : null;
 if (TEST_DIR) app.setPath('userData', path.join(path.dirname(TEST_DIR), 'escritorio-userdata'));
 
-if (!app.requestSingleInstanceLock()) app.quit();
+// Si ya hay una abierta, esta se cierra al momento (código 0: el vigilante no la relanza).
+if (!app.requestSingleInstanceLock()) app.exit(0);
+
+// Volcados de fallos nativos en %APPDATA%\escritorio-app\Crashpad (no se envían a ningún sitio).
+crashReporter.start({ uploadToServer: false });
+
+// Menos RAM y nada de GPU: la capa es casi estática y se pinta de sobra por software. Así no comparte
+// la tarjeta con los juegos ni muere si el driver gráfico se reinicia. ESCRITORIO_GPU=1 la vuelve a usar.
+if (!process.env.ESCRITORIO_GPU) app.disableHardwareAcceleration();
+app.commandLine.appendSwitch('js-flags', '--max-old-space-size=256');
 
 let store, overlay, organizer, tray, auto, rules;
 const rulesWins = new Map(); // id de grupo → ventana de reglas
@@ -41,7 +50,30 @@ function bootLog(msg) {
   } catch { /* el registro nunca debe romper la app */ }
 }
 app.on('child-process-gone', (_e, d) => bootLog(`proceso ${d.type} terminado: ${d.reason} (${d.exitCode})`));
-app.on('gpu-info-update', () => bootLog('gpu-info-update'));
+app.on('before-quit', () => bootLog('cerrando (before-quit)'));
+process.on('uncaughtException', (e) => bootLog(`error no capturado: ${e && e.stack ? e.stack : e}`));
+process.on('unhandledRejection', (e) => bootLog(`promesa rechazada: ${e && e.stack ? e.stack : e}`));
+
+// Si el proceso que pinta una ventana muere (falta de memoria, fallo…), se apunta y la capa se recarga.
+let overlayCrashes = [];
+app.on('render-process-gone', (_e, wc, d) => {
+  const isOverlay = overlay && !overlay.isDestroyed() && wc === overlay.webContents;
+  bootLog(`ventana ${isOverlay ? 'de la capa' : 'secundaria'} caída: ${d.reason} (${d.exitCode})`);
+  if (!isOverlay || d.reason === 'clean-exit') return;
+  const now = Date.now();
+  overlayCrashes = overlayCrashes.filter((t) => now - t < 60000);
+  overlayCrashes.push(now);
+  // Tras varias caídas seguidas, se espera un poco más para no entrar en bucle.
+  setTimeout(() => { if (overlay && !overlay.isDestroyed()) overlay.webContents.reload(); }, overlayCrashes.length > 3 ? 30000 : 1000);
+});
+
+// Memoria de todos los procesos cada 30 min: si algo crece sin parar, se verá en el registro.
+function memLog() {
+  const m = app.getAppMetrics();
+  const mb = (k) => Math.round(k / 1024);
+  const total = m.reduce((a, p) => a + (p.memory.privateBytes || 0), 0);
+  bootLog(`memoria ${mb(total)} MB (${m.map((p) => `${p.type} ${mb(p.memory.privateBytes || 0)}`).join(', ')})`);
+}
 
 // La capa solo se enseña cuando ya ha pintado y, si el PC acaba de encenderse, tras un margen extra.
 const gate = { painted: false, settled: false, open: false };
@@ -107,7 +139,7 @@ function createOverlay() {
     frame: false, transparent: true, backgroundColor: '#00000000', hasShadow: false,
     resizable: false, movable: false, minimizable: false, maximizable: false, fullscreenable: false,
     skipTaskbar: true, type: 'toolbar', show: false,
-    webPreferences: { preload },
+    webPreferences: { preload, spellcheck: false },
   });
   overlay.setIgnoreMouseEvents(true, { forward: true });
   overlay.loadFile(path.join(__dirname, 'overlay.html'));
@@ -129,7 +161,7 @@ function openOrganizer() {
     // Acrílico de Windows 11; si no está disponible, el fondo del propio HTML ya es oscuro.
     backgroundMaterial: 'acrylic', backgroundColor: '#00000000',
     titleBarStyle: 'hidden', titleBarOverlay: { color: '#00000000', symbolColor: '#e8e8ea', height: 44 },
-    webPreferences: { preload },
+    webPreferences: { preload, spellcheck: false },
   });
   organizer.loadFile(path.join(__dirname, 'organizer.html'));
 }
@@ -142,7 +174,7 @@ function openRules(id) {
     title: 'Reglas del grupo', autoHideMenuBar: true,
     backgroundMaterial: 'acrylic', backgroundColor: '#00000000',
     titleBarStyle: 'hidden', titleBarOverlay: { color: '#00000000', symbolColor: '#e8e8ea', height: 40 },
-    webPreferences: { preload },
+    webPreferences: { preload, spellcheck: false },
   });
   rulesWins.set(id, w);
   w.on('closed', () => rulesWins.delete(id));
@@ -434,10 +466,16 @@ function startupLink() {
 function setStartup(on) {
   const lnk = startupLink();
   if (!on) { fs.rmSync(lnk, { force: true }); return; }
+  if (app.isPackaged) {
+    shell.writeShortcutLink(lnk, 'create', { target: process.execPath, cwd: path.dirname(process.execPath), description: 'Escritorio en grupos' });
+    return;
+  }
+  // En desarrollo arranca a través del vigilante (sin ventana), que la vuelve a abrir si se cae.
   shell.writeShortcutLink(lnk, 'create', {
-    target: process.execPath,
-    args: app.isPackaged ? '' : `"${app.getAppPath()}"`,
-    cwd: app.isPackaged ? path.dirname(process.execPath) : app.getAppPath(),
+    target: path.join(process.env.SystemRoot || 'C:\\Windows', 'System32', 'conhost.exe'),
+    args: `--headless cmd.exe /c "${path.join(app.getAppPath(), 'scripts', 'vigilante.cmd')}"`,
+    cwd: app.getAppPath(),
+    icon: process.execPath, iconIndex: 0,
     description: 'Escritorio en grupos',
   });
 }
@@ -521,7 +559,9 @@ app.on('will-quit', () => globalShortcut.unregisterAll());
 
 app.whenReady().then(() => {
   store = new Store(app.getPath('userData'), TEST_DIR || app.getPath('desktop'));
-  bootLog(`whenReady${BOOT ? ' · recién encendido: espera 10 s' : ''}`);
+  bootLog(`whenReady${BOOT ? ' · recién encendido: espera 10 s' : ''} · GPU ${app.isHardwareAccelerationEnabled() ? 'sí' : 'no'}`);
+  setTimeout(memLog, 60000);
+  setInterval(memLog, 30 * 60000);
   setTimeout(() => { gate.settled = true; tryShowOverlay(); }, BOOT && !TEST_DIR ? 10000 : 0);
   if (BOOT && !TEST_DIR) for (const s of [45, 150]) setTimeout(() => rebuildOverlay(`${s} s tras abrir`), s * 1000);
   if (TEST_DIR && process.env.ESCRITORIO_REBUILD) setTimeout(() => rebuildOverlay('prueba'), 3000);

@@ -17,8 +17,10 @@ if (-not (Test-Path $electron)) { throw "No encuentro Electron en $electron. Eje
 
 $shell = New-Object -ComObject WScript.Shell
 $s = $shell.CreateShortcut($lnk)
-$s.TargetPath = $electron
-$s.Arguments = '"' + $proyecto + '"'
+# Arranca a traves del vigilante, sin ventana: si la app se cae, la vuelve a abrir.
+$s.TargetPath = Join-Path $env:SystemRoot 'System32\conhost.exe'
+$s.Arguments = '--headless cmd.exe /c "' + (Join-Path $PSScriptRoot 'vigilante.cmd') + '"'
+$s.IconLocation = $electron + ',0'
 $s.WorkingDirectory = $proyecto
 $s.Description = 'Escritorio en grupos'
 $s.Save()
